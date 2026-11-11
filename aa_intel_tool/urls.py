@@ -7,7 +7,7 @@ from django.urls import include, path
 
 # AA Intel Tool
 from aa_intel_tool.constants import INTERNAL_URL_PREFIX
-from aa_intel_tool.views import ajax, general
+from aa_intel_tool.views import ajax, general, sharex
 
 app_name: str = "aa_intel_tool"  # pylint: disable=invalid-name
 
@@ -15,6 +15,8 @@ app_name: str = "aa_intel_tool"  # pylint: disable=invalid-name
 app_urls = [
     path(route="", view=general.index, name="intel_tool_index"),
     path(route="scan/<str:scan>/", view=general.intel_scan, name="intel_tool_scan"),
+    path("sharex/upload/", sharex.upload, name="sharex_upload"),
+    path("sharex/config.sxcu", sharex.config, name="sharex_config"),
 ]
 
 ajax_urls = [

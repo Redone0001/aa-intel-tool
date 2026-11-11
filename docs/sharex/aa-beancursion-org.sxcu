@@ -1,0 +1,13 @@
+{
+  "Version": "16.1.0",
+  "Name": "BeanCursion Intel",
+  "DestinationType": "TextUploader",
+  "RequestMethod": "POST",
+  "RequestURL": "https://aa.beancursion.org/intel/sharex/upload/",
+  "Body": "FormURLEncoded",
+  "Arguments": {
+    "paste": "{input}"
+  },
+  "URL": "{json:url}",
+  "ErrorMessage": "{json:error}"
+}

@@ -237,6 +237,11 @@ const _infoPanel = ({imageData, eveData, additionalInfo = '', logoOnly = false})
  * @returns {`<span class='aa-intel-eve-image-wrapper'>${string}</span><span class='aa-intel-eve-information-wrapper'><span class='aa-intel-eve-name-wrapper'>${string}</span><span class='aa-intel-additional-information-wrapper'><small>${string} | ${string}</small></span></span>`} HTML construct for the pilot info
  */
 const pilotInfoPanel = (pilotData) => { // eslint-disable-line no-unused-vars
+    if (!pilotData.id) {
+        const name = document.createElement('span');
+        name.textContent = pilotData.name;
+        return name.outerHTML;
+    }
     const imageData = _eveImageHtml({
         eveId: pilotData.id,
         eveName: pilotData.name,

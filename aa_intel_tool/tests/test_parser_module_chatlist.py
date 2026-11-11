@@ -602,132 +602,23 @@ class TestGetUnaffiliatedAllianceInfo(BaseTestCase):
 
 
 class TestGetCharacterInfo(BaseTestCase):
-    """
-    Test the _get_character_info function
-    """
+    """All callers use the same guarded resolver and pilot cap."""
 
-    def test_returns_all_characters_when_all_are_in_database(self):
-        """
-        Test should return all characters from the database when they are all present
+    def test_uses_guarded_resolver(self):
+        with patch(
+            "aa_intel_tool.parser.module.chatlist.resolve_characters"
+        ) as resolver:
+            self.assertEqual(_get_character_info(["A"]), resolver.return_value)
+            resolver.assert_called_once_with(["A"])
 
-        :return:
-        :rtype:
-        """
-
-        scan_data = ["Character 1", "Character 2"]
-
-        eve_characters = MagicMock()
-        eve_characters.count.return_value = len(scan_data)
-        eve_characters.__len__.return_value = len(scan_data)
-        eve_characters.values_list.side_effect = lambda *args, **kwargs: (
-            list(scan_data) if kwargs.get("flat") else [(n,) for n in scan_data]
-        )
-
-        filter_qs = MagicMock()
-        filter_qs.exclude.return_value = eve_characters
-
-        with (
-            patch(
-                "aa_intel_tool.parser.module.chatlist.EveCharacter.objects.filter",
-                return_value=filter_qs,
-            ) as mock_filter,
-            patch(
-                "aa_intel_tool.parser.module.chatlist.fetch_character_ids_from_esi"
-            ) as mock_fetch,
-        ):
-            result = _get_character_info(scan_data)
-
-            mock_filter.assert_called_once_with(character_name__in=scan_data)
-            filter_qs.exclude.assert_called_once_with(corporation_id=1000001)
-            mock_fetch.assert_not_called()
-            self.assertEqual(result, eve_characters)
-
-    def test_fetches_missing_characters_from_esi_when_not_in_database(self):
-        """
-        Test should fetch missing characters from ESI when they are not present in the database
-
-        :return:
-        :rtype:
-        """
-
-        scan_data = ["Character 1", "Character 2", "Character 3"]
-        existing_characters = ["Character 1", "Character 2"]
-        fetched_characters = [{"character_name": "Character 3"}]
-
-        eve_characters = MagicMock()
-        eve_characters.count.return_value = len(existing_characters)
-        eve_characters.values_list.side_effect = lambda *args, **kwargs: (
-            list(existing_characters)
-            if kwargs.get("flat")
-            else [(n,) for n in existing_characters]
-        )
-
-        new_eve_characters = MagicMock()
-
-        filter_qs = MagicMock()
-        filter_qs.exclude.return_value = eve_characters
-
-        with (
-            patch(
-                "aa_intel_tool.parser.module.chatlist.EveCharacter.objects.filter",
-                return_value=filter_qs,
-            ) as mock_filter,
-            patch(
-                "aa_intel_tool.parser.module.chatlist.fetch_character_ids_from_esi",
-                return_value=fetched_characters,
-            ) as mock_fetch,
-            patch(
-                "aa_intel_tool.parser.module.chatlist.create_characters",
-                return_value=new_eve_characters,
-            ) as mock_create,
-        ):
-            result = _get_character_info(scan_data)
-
-            mock_filter.assert_called_once_with(character_name__in=scan_data)
-            filter_qs.exclude.assert_called_once_with(corporation_id=1000001)
-            mock_fetch.assert_called_once_with(characters_to_fetch={"Character 3"})
-            mock_create.assert_called_once_with(
-                character_data_from_esi=fetched_characters
-            )
-            self.assertEqual(result, eve_characters | new_eve_characters)
-
-    def test_does_not_create_characters_when_esi_returns_nothing(self):
-        """
-        Test should not create characters when ESI returns no data for the missing characters
-
-        :return:
-        :rtype:
-        """
-
-        scan_data = ["Character 1", "Character 2"]
-        existing_characters = ["Character 1"]
-
-        eve_characters = MagicMock()
-        eve_characters.count.return_value = len(existing_characters)
-        eve_characters.values_list.side_effect = lambda *args, **kwargs: (
-            list(existing_characters)
-            if kwargs.get("flat")
-            else [(n,) for n in existing_characters]
-        )
-
-        filter_qs = MagicMock()
-        filter_qs.exclude.return_value = eve_characters
-
-        with (
-            patch(
-                "aa_intel_tool.parser.module.chatlist.EveCharacter.objects.filter",
-                return_value=filter_qs,
-            ),
-            patch(
-                "aa_intel_tool.parser.module.chatlist.fetch_character_ids_from_esi",
-                return_value=[],
-            ) as mock_fetch,
-            patch(
-                "aa_intel_tool.parser.module.chatlist.create_characters"
-            ) as mock_create,
-        ):
-            result = _get_character_info(scan_data)
-
-            mock_fetch.assert_called_once_with(characters_to_fetch={"Character 2"})
-            mock_create.assert_not_called()
-            self.assertEqual(result, eve_characters)
+    @patch(
+        "aa_intel_tool.parser.module.chatlist.AppSettings.INTELTOOL_CHATSCAN_MAX_PILOTS",
+        1,
+    )
+    def test_rejects_oversized_lookup_before_esi(self):
+        with patch(
+            "aa_intel_tool.parser.module.chatlist.resolve_characters"
+        ) as resolver:
+            with self.assertRaises(ParserError):
+                _get_character_info(["A", "B"])
+            resolver.assert_not_called()

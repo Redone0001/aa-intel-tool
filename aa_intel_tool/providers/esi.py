@@ -3,15 +3,26 @@ Providers for the AA Intel Tool app.
 """
 
 # Standard Library
+from datetime import timezone as datetime_timezone
+from email.utils import parsedate_to_datetime
 from typing import Any
 
 # Third Party
 from aiopenapi3 import ContentTypeError, RequestError
 from httpx2 import Response
 
+# Django
+from django.utils import timezone
+
 # Alliance Auth
 from allianceauth.services.hooks import get_extension_logger
-from esi.exceptions import HTTPClientError, HTTPNotModified
+from esi.exceptions import (
+    ESIBucketLimitException,
+    ESIErrorLimitException,
+    HTTPClientError,
+    HTTPNotModified,
+    HTTPServerError,
+)
 from esi.openapi_clients import ESIClientProvider, EsiOperation
 
 # AA Intel Tool
@@ -20,6 +31,12 @@ from aa_intel_tool import (
     __esi_compatibility_date__,
     __github_url__,
     __version__,
+)
+from aa_intel_tool.helper.esi_budget import (
+    EsiUnavailable,
+    in_scan,
+    pause_requests,
+    reserve_request,
 )
 from aa_intel_tool.providers.applogger import AppLogger
 
@@ -84,6 +101,8 @@ class ESIHandler:
 
         response: Response | None = None
 
+        reserve_request()
+
         try:
             # Call operation.result differently depending on whether the caller
             # requested the raw Response object. Some implementations return a
@@ -109,19 +128,51 @@ class ESIHandler:
                     use_cache=use_cache,
                     **extra,
                 )
+        except (ESIErrorLimitException, ESIBucketLimitException) as exc:
+            if in_scan():
+                pause_requests(getattr(exc, "reset", None) or 60)
+                raise EsiUnavailable("ESI is rate limited. Please try later.") from exc
+            raise
         except HTTPNotModified:
             logger.debug(
                 f"ESI returned 304 Not Modified for operation: {operation.operation.operationId} - Skipping update."
             )
 
             esi_result = None
-        except ContentTypeError:
+        except ContentTypeError as exc:
+            if in_scan():
+                pause_requests()
+                raise EsiUnavailable("ESI returned an unreadable response.") from exc
             logger.warning(
                 msg="ESI returned gibberish (ContentTypeError) - Skipping update."
             )
 
             esi_result = None
-        except (HTTPClientError, RequestError) as exc:
+        except (HTTPClientError, HTTPServerError, RequestError) as exc:
+            if in_scan():
+                # Respect Retry-After when a raw HTTP response is available.
+                headers = getattr(exc, "headers", {}) or getattr(
+                    getattr(exc, "response", None), "headers", {}
+                )
+                retry_after = {
+                    key.lower(): value for key, value in headers.items()
+                }.get("retry-after", "60")
+                try:
+                    delay = float(retry_after)
+                except (TypeError, ValueError):
+                    try:
+                        retry_time = parsedate_to_datetime(retry_after)
+                        if retry_time.tzinfo is None:
+                            retry_time = retry_time.replace(
+                                tzinfo=datetime_timezone.utc
+                            )
+                        delay = (retry_time - timezone.now()).total_seconds()
+                    except (TypeError, ValueError, OverflowError):
+                        delay = 60
+                pause_requests(delay)
+                raise EsiUnavailable(
+                    "ESI could not complete the lookup. Please try later."
+                ) from exc
             logger.error(msg=f"Error while fetching data from ESI: {str(exc)}")
 
             esi_result = None

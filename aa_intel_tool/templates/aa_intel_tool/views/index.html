@@ -4,6 +4,13 @@
 
 {% block aa_intel_tool_body %}
     {% include "aa_intel_tool/partials/index/form.html" %}
+    {% if app_settings.INTELTOOL_ENABLE_SHAREX %}
+        <p>
+            <a href="{% url 'aa_intel_tool:sharex_config' %}" class="btn btn-outline-secondary">
+                {% translate "Download ShareX configuration" %}
+            </a>
+        </p>
+    {% endif %}
     {% include "aa_intel_tool/partials/body/scan-retention-note.html" %}
 {% endblock aa_intel_tool_body %}
 

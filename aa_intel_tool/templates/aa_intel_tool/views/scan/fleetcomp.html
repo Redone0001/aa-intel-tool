@@ -14,6 +14,7 @@
 {% endblock aa_intel_tool_header %}
 
 {% block aa_intel_tool_body %}
+    {% include "aa_intel_tool/partials/scan/resolution.html" %}
     {% include "aa_intel_tool/partials/scan/fleetcomp/fleet-details.html" %}
 
     {% if app_settings.INTELTOOL_ENABLE_MODULE_CHATSCAN %}

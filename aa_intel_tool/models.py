@@ -39,6 +39,8 @@ class Scan(models.Model):
 
     raw_data = models.TextField(verbose_name=_("Scan raw data"))
 
+    resolution = models.JSONField(default=dict, blank=True)
+
     scan_type = models.CharField(
         max_length=9,
         choices=Type.choices,
@@ -153,3 +155,15 @@ class ScanData(models.Model):
         verbose_name_plural = _("Scan data")
 
         unique_together = ("scan", "section")
+
+
+class EsiRequestBudget(models.Model):
+    """Database-backed request budgets and cooldowns shared by Intel Tool workers."""
+
+    name = models.CharField(max_length=32, primary_key=True)
+    window_started = models.DateTimeField()
+    requests = models.PositiveIntegerField(default=0)
+    blocked_until = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        default_permissions = ()

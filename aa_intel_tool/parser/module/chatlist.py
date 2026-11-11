@@ -18,11 +18,8 @@ from allianceauth.services.hooks import get_extension_logger
 # AA Intel Tool
 from aa_intel_tool.app_settings import AppSettings
 from aa_intel_tool.exceptions import ParserError
+from aa_intel_tool.helper.character_resolver import resolve_characters
 from aa_intel_tool.helper.data_structure import dict_to_list
-from aa_intel_tool.helper.eve_character import (
-    create_characters,
-    fetch_character_ids_from_esi,
-)
 from aa_intel_tool.models import Scan, ScanData
 from aa_intel_tool.parser.helper.db import safe_scan_to_db
 from aa_intel_tool.providers.applogger import AppLogger
@@ -40,41 +37,8 @@ def _get_character_info(scan_data: list) -> QuerySet[EveCharacter]:
     :rtype: QuerySet[EveCharacter]
     """
 
-    # Excluding corporation_id=1000001 (Doomheim) to potentially force an update here…
-    eve_characters = EveCharacter.objects.filter(character_name__in=scan_data).exclude(
-        corporation_id=1000001
-    )
-
-    # Check if we have to bother ESI or if we have all characters already
-    if len(scan_data) != eve_characters.count():
-        existing_character_names = set(
-            eve_characters.values_list("character_name", flat=True)
-        )
-
-        characters_to_fetch = set(scan_data) - existing_character_names
-        logger.debug(
-            f"{len(characters_to_fetch)} character(s) need to be fetched from ESI"
-        )
-
-        fetched_characters = fetch_character_ids_from_esi(
-            characters_to_fetch=characters_to_fetch
-        )
-
-        logger.debug(f"Fetched character data from ESI: {fetched_characters}")
-
-        if len(fetched_characters) > 0:
-            new_eve_characters = create_characters(
-                character_data_from_esi=fetched_characters
-            )
-
-            logger.debug(
-                f"Created {len(new_eve_characters)} new EveCharacter object(s) from ESI data."
-            )
-
-            # Combine existing and new characters
-            eve_characters = eve_characters | new_eve_characters
-
-    return eve_characters
+    validate_pilot_limit(scan_data)
+    return resolve_characters(scan_data)
 
 
 def _get_unaffiliated_alliance_info() -> dict:
@@ -248,7 +212,10 @@ def _parse_chatscan_data(eve_characters: QuerySet[EveCharacter]) -> dict:
 
 
 def parse(
-    scan_data: list, safe_to_db: bool = True, ignore_limit: bool = False
+    scan_data: list,
+    safe_to_db: bool = True,
+    ignore_limit: bool = False,
+    resolved_characters=None,
 ) -> Scan | dict:
     """
     Parse chat list
@@ -257,7 +224,7 @@ def parse(
     :type scan_data: list
     :param safe_to_db: Whether the parsed data is safe to be saved to the database (i.e. whether it has been validated and cleaned). If True, the parsed data will be saved to the database and a Scan object will be returned. If False, the parsed data will not be saved to the database and a dict with the parsed data will be returned instead.
     :type safe_to_db: bool
-    :param ignore_limit: Whether to ignore the maximum allowed number of pilots in a chat scan. If True, the parser will not check if the number of pilots in the scan exceeds the maximum allowed number and will parse the data regardless. If False, the parser will check if the number of pilots in the scan exceeds the maximum allowed number and will throw a ParserError if it does.
+    :param ignore_limit: Deprecated compatibility argument. The pilot cap is always enforced.
     :type ignore_limit: bool
     :return: A Scan object containing the parsed chat list data if safe_to_db is True, or a dict with the parsed chat list data if safe_to_db is False
     :rtype: Scan | dict
@@ -269,28 +236,13 @@ def parse(
 
     logger.debug(msg=f"{len(scan_data)} name(s) to work through…")
 
-    pilots_in_scan = len(scan_data)
-    max_allowed_pilots = AppSettings.INTELTOOL_CHATSCAN_MAX_PILOTS
+    validate_pilot_limit(scan_data)
 
-    # Check if the number of pilots in the scan exceeds the maximum allowed number
-    if 0 < max_allowed_pilots < pilots_in_scan and not ignore_limit:
-        logger.debug(
-            msg=(
-                f"Number of pilots in scan ({pilots_in_scan}) exceeds the maximum "
-                f"allowed number ({max_allowed_pilots}). Throwing a tantrum…"
-            )
-        )
-
-        # Throw a tantrum
-        raise ParserError(
-            message=ngettext(
-                singular="Chat scans are currently limited to a maximum of {max_allowed_pilots} pilot per scan. Your list of pilots exceeds this limit.",
-                plural="Chat scans are currently limited to a maximum of {max_allowed_pilots} pilots per scan. Your list of pilots exceeds this limit.",
-                number=max_allowed_pilots,
-            ).format(max_allowed_pilots=max_allowed_pilots)
-        )
-
-    eve_characters = _get_character_info(scan_data=scan_data)
+    eve_characters = (
+        _get_character_info(scan_data=scan_data)
+        if resolved_characters is None
+        else resolved_characters
+    )
     logger.debug(msg=f"Got {len(eve_characters)} EveCharacter object(s) back from AA…")
 
     # Parse the data
@@ -310,8 +262,42 @@ def parse(
         },
     }
 
-    return (
-        parsed_data
-        if not safe_to_db
-        else safe_scan_to_db(scan_type=Scan.Type.CHATLIST, parsed_data=parsed_data)
+    resolved_names = set(eve_characters.values_list("character_name", flat=True))
+    unresolved = [
+        name for name in dict.fromkeys(scan_data) if name not in resolved_names
+    ]
+    resolution = {
+        "total": len(set(scan_data)),
+        "resolved": len(resolved_names),
+        "unresolved": unresolved,
+        "partial": bool(unresolved),
+    }
+    if not safe_to_db:
+        return parsed_data
+    return safe_scan_to_db(
+        scan_type=Scan.Type.CHATLIST, parsed_data=parsed_data, resolution=resolution
     )
+
+
+def validate_pilot_limit(scan_data):
+    """Apply the same pilot cap to chat scans and fleet enrichment."""
+    pilots_in_scan = len(set(scan_data))
+    max_allowed_pilots = AppSettings.INTELTOOL_CHATSCAN_MAX_PILOTS
+
+    # Check if the number of pilots in the scan exceeds the maximum allowed number
+    if 0 < max_allowed_pilots < pilots_in_scan:
+        logger.debug(
+            msg=(
+                f"Number of pilots in scan ({pilots_in_scan}) exceeds the maximum "
+                f"allowed number ({max_allowed_pilots}). Throwing a tantrum…"
+            )
+        )
+
+        # Throw a tantrum
+        raise ParserError(
+            message=ngettext(
+                singular="Chat scans are currently limited to a maximum of {max_allowed_pilots} pilot per scan. Your list of pilots exceeds this limit.",
+                plural="Chat scans are currently limited to a maximum of {max_allowed_pilots} pilots per scan. Your list of pilots exceeds this limit.",
+                number=max_allowed_pilots,
+            ).format(max_allowed_pilots=max_allowed_pilots)
+        )

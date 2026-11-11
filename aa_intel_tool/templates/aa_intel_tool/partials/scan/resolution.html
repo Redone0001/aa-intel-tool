@@ -1,0 +1,12 @@
+{% load i18n %}
+{% if scan.resolution.partial %}
+    <div class="alert alert-warning" role="status">
+        <h2 class="h5">{% translate "Partial pilot results" %}</h2>
+        <p>{% blocktranslate with resolved=scan.resolution.resolved total=scan.resolution.total %}Resolved {{ resolved }} of {{ total }} pilots. Corporation and alliance totals cover resolved pilots only.{% endblocktranslate %}{% if scan.scan_type == "fleetcomp" %} {% translate "Fleet pilot and ship totals still cover the submitted fleet." %}{% endif %}</p>
+        <p>{% translate "Some pilots could not be resolved because ESI data was unavailable or a request limit was reached. You can submit the scan again later; completed pilot lookups are saved. This result will not update automatically." %}</p>
+        <details>
+            <summary>{% translate "Unresolved pilots" %} ({{ scan.resolution.unresolved|length }})</summary>
+            <ul>{% for name in scan.resolution.unresolved %}<li>{{ name }}</li>{% endfor %}</ul>
+        </details>
+    </div>
+{% endif %}

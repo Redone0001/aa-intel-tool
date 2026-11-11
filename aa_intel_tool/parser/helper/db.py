@@ -2,11 +2,15 @@
 DB helper for our parser
 """
 
+# Django
+from django.db import transaction
+
 # AA Intel Tool
 from aa_intel_tool.models import Scan, ScanData
 
 
-def safe_scan_to_db(scan_type: Scan.Type, parsed_data: dict) -> Scan:
+@transaction.atomic
+def safe_scan_to_db(scan_type: Scan.Type, parsed_data: dict, resolution=None) -> Scan:
     """
     Saving scan data to the DB
 
@@ -19,7 +23,7 @@ def safe_scan_to_db(scan_type: Scan.Type, parsed_data: dict) -> Scan:
     """
 
     # Creating a new Scan object and saving it
-    new_scan = Scan.objects.create(scan_type=scan_type)
+    new_scan = Scan.objects.create(scan_type=scan_type, resolution=resolution or {})
 
     # Creating and saving the associated ScanData objects
     ScanData.objects.bulk_create(

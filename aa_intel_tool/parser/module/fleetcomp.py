@@ -13,6 +13,7 @@ from django.utils.translation import gettext_lazy as _
 
 # Alliance Auth
 from allianceauth.eveonline.evelinks import eveimageserver, evewho, zkillboard
+from allianceauth.eveonline.models import EveCharacter
 from allianceauth.services.hooks import get_extension_logger
 
 # AA Intel Tool
@@ -67,25 +68,29 @@ def get_fleet_composition(pilots: dict, ships: dict) -> dict:
             }
         )
 
+    # Ship metadata remains available even when pilot lookup is incomplete.
+    ships_by_name = {item.name: item for item in ship_class_details}
+    for details in pilots.values():
+        ship = ships_by_name.get(details["ship"])
+        details.update(
+            {
+                "id": None,
+                "ship_id": ship.pk if ship else None,
+                "ship_type_id": ship.group__pk if ship else None,
+            }
+        )
+
     # Pilots
     pilot_details = _get_character_info(scan_data=list(pilots))
 
     # Build pilots dictionary
     for pilot in list(pilot_details):
-        pilot_ship_class = next(
-            ship_class
-            for ship_class in ship_class_details
-            if ship_class.name == pilots[pilot.character_name]["ship"]
-        )
-
         pilots[pilot.character_name].update(
             {
                 "id": pilot.character_id,
                 "portrait": pilot.portrait_url_32,
                 "evewho": evewho.character_url(pilot.character_id),
                 "zkillboard": zkillboard.character_url(pilot.character_id),
-                "ship_id": pilot_ship_class.pk,
-                "ship_type_id": pilot_ship_class.group__pk,
             }
         )
 
@@ -152,7 +157,13 @@ def handle_fleet_composition_and_participation(pilots: dict, ships: dict) -> tup
 
     fleet_composition = get_fleet_composition(pilots=pilots, ships=ships)
     participation = (
-        parse_pilots(scan_data=list(set(pilots)), safe_to_db=False, ignore_limit=True)
+        parse_pilots(
+            scan_data=list(pilots),
+            safe_to_db=False,
+            resolved_characters=EveCharacter.objects.filter(
+                character_name__in=pilots
+            ).exclude(corporation_id=1000001),
+        )
         if AppSettings.INTELTOOL_ENABLE_MODULE_CHATSCAN
         else None
     )
@@ -216,4 +227,16 @@ def parse(scan_data: list) -> Scan:
     if participation:
         parsed_data.update(participation)
 
-    return safe_scan_to_db(scan_type=Scan.Type.FLEETCOMP, parsed_data=parsed_data)
+    resolved = {
+        pilot["name"] for pilot in fleet_composition["pilots"] if pilot.get("id")
+    }
+    unresolved = [name for name in pilots if name not in resolved]
+    resolution = {
+        "total": len(pilots),
+        "resolved": len(resolved),
+        "unresolved": unresolved,
+        "partial": bool(unresolved),
+    }
+    return safe_scan_to_db(
+        scan_type=Scan.Type.FLEETCOMP, parsed_data=parsed_data, resolution=resolution
+    )

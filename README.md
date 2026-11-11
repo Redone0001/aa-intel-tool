@@ -214,10 +214,12 @@ Restart your Nginx service.
 To customize the app, the following settings are available and can be made in
 your `local.py`.
 
-> [!WARNING]
+> [!NOTE]
 >
-> Enable the chat scan module at your own risk. This module has the potential to
-> generate a huge number of ESI calls, which CCP might not be too happy about.
+> Chat scanning is disabled by default. Enabling it uses ESI to resolve unknown
+> pilots. Lookups have shared and per-scan request allowances and can return
+> partial results when a limit is reached or ESI is unavailable. See the ESI
+> request limits section below before adjusting these settings.
 
 | Name                              | Description                                                                                                                             | Default |
 | :-------------------------------- | :-------------------------------------------------------------------------------------------------------------------------------------- | :------ |
@@ -225,7 +227,7 @@ your `local.py`.
 | INTELTOOL_ENABLE_MODULE_DSCAN     | Enable or disable the d-scan module.                                                                                                    | True    |
 | INTELTOOL_ENABLE_MODULE_FLEETCOMP | Enable or disable the fleet composition module.                                                                                         | True    |
 | INTELTOOL_SCAN_RETENTION_TIME     | Set the time in days for how long the scans will be kept in the database. Set to 0 to keep scans indefinitely.                          | 30      |
-| INTELTOOL_CHATSCAN_MAX_PILOTS     | Set the limit of pilots for chat scans, since these can take quite a long time to process. Set to 0 to disable.                         | 500     |
+| INTELTOOL_CHATSCAN_MAX_PILOTS     | Set the pilot limit for chat scans and fleet enrichment. Set to 0 for no pilot cap; ESI allowances still apply.                         | 500     |
 | INTELTOOL_DSCAN_GRID_SIZE         | Set the grid size for D-Scans.<br/>This defines the size of the grid in km in which ships and structures are considered to be "on grid" | 10000   |
 
 > [!NOTE]
@@ -236,6 +238,61 @@ your `local.py`.
 > chat scans can take quite some time to parse and from a certain number of pilots, the
 > bottleneck might be your browser refusing to render the results page.
 > (Source: Trust me, bro…)
+
+### ESI request limits and partial pilot results
+
+Chat and fleet pilot lookups use a shared database-backed ESI allowance across
+Intel Tool workers, plus an allowance for each scan. Configure these in `local.py`:
+
+```python
+INTELTOOL_CHATSCAN_MAX_PILOTS = 500
+INTELTOOL_ESI_REQUESTS_PER_SCAN = 30
+INTELTOOL_ESI_REQUESTS_PER_MINUTE = 60
+```
+
+The pilot cap applies to fleet enrichment as well as chat scans. Setting the pilot
+cap to `0` disables that cap; the ESI allowances remain active and must be positive.
+These are conservative application limits, not CCP's published endpoint limits.
+Each ESI client operation consumes an allowance, even if the client serves it from
+cache. The shared 60-second window begins with the first admitted operation. This
+budget covers Intel Tool pilot lookups, not ESI traffic from other Auth apps or
+retries internal to Django-ESI. Use MySQL/MariaDB or PostgreSQL in production for
+cross-worker row locking; SQLite is suitable for single-worker development only.
+
+When an allowance is exhausted or ESI fails, the scan saves the complete pilots
+resolved so far and clearly marks the result as partial. The saved page includes
+resolved/total counts and an expandable list of unresolved names. Corporation and
+alliance totals cover only resolved pilots; fleet ship totals still cover the
+whole submitted fleet. Scans with zero resolved pilots are also explicitly marked as incomplete.
+Older scans without resolution metadata keep their existing display.
+
+Rate-limit errors stop lookups immediately without splitting or retrying batches.
+All Intel Tool workers pause for at least 60 seconds after an ESI failure, or longer
+when the client supplies a reset interval or an HTTP `Retry-After` value. Requests
+already in flight can still finish. Completed pilots are saved individually;
+unresolved pilots are not stored with empty affiliation data. Corporation and
+alliance details are reused within a scan and through Django-ESI's normal cache.
+Missing AA corporation/alliance records use already fetched data instead of
+triggering additional API calls through AA's model managers.
+Fleet participation reuses the first lookup rather than starting another budget.
+
+Partial results are a saved snapshot, not a live progress display. Submit the scan
+again later to resolve remaining pilots; saved complete pilot records are reused.
+Previously stored AA character records retain their existing refresh behavior.
+
+After installing this fork, run `python manage.py migrate` before restarting Auth
+workers, and run `python manage.py collectstatic` to install the updated browser
+asset. The migration adds scan resolution metadata and the shared budget table.
+
+### ShareX integration
+
+Upload clipboard text directly from ShareX and receive a saved scan URL. Enable
+`INTELTOOL_ENABLE_SHAREX = True` and allow `aa_intel_tool` in
+`APPS_WITH_PUBLIC_VIEWS`, then download the configuration from
+`/intel/sharex/config.sxcu` or the Intel Parser page.
+
+See the [branch installation and ShareX guide](docs/sharex/INSTALL.md) and the
+[BeanCursion uploader configuration](docs/sharex/aa-beancursion-org.sxcu).
 
 ## Changelog<a name="changelog"></a>
 

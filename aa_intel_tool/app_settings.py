@@ -157,6 +157,34 @@ class AppSettings:
         name="INTELTOOL_CHATSCAN_MAX_PILOTS", default_value=500, required_type=int
     )
 
+    # Shared conservative application budget, independent of CCP's endpoint limits.
+    INTELTOOL_ESI_REQUESTS_PER_MINUTE = _clean_setting(
+        name="INTELTOOL_ESI_REQUESTS_PER_MINUTE",
+        default_value=60,
+        min_value=1,
+        required_type=int,
+    )
+    INTELTOOL_ESI_REQUESTS_PER_SCAN = _clean_setting(
+        name="INTELTOOL_ESI_REQUESTS_PER_SCAN",
+        default_value=30,
+        min_value=1,
+        required_type=int,
+    )
+
+    # Opt-in cookie-free text uploads for ShareX.
+    INTELTOOL_ENABLE_SHAREX = _clean_setting(
+        name="INTELTOOL_ENABLE_SHAREX", default_value=False, required_type=bool
+    )
+    INTELTOOL_SHAREX_UPLOADS_PER_MINUTE = _clean_setting(
+        name="INTELTOOL_SHAREX_UPLOADS_PER_MINUTE",
+        default_value=30,
+        min_value=1,
+        required_type=int,
+    )
+    INTELTOOL_SHAREX_UPLOAD_TOKEN = _clean_setting(
+        name="INTELTOOL_SHAREX_UPLOAD_TOKEN", default_value="", required_type=str
+    )
+
     # Set the grid size for D-Scans.
     # This defines the size of the grid in which ships and
     # structure are considered to be "on grid"

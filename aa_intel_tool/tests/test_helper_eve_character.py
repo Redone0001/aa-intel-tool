@@ -339,209 +339,54 @@ class TestGetAllianceInfofromAffiliation(BaseTestCase):
         self.assertIsNone(result)
 
 
-class TestFetchAffiliationsWithRetry(BaseTestCase):
-    """
-    Test the _fetch_affiliations_with_retry function.
-    """
+class TestSingleAttemptLookups(BaseTestCase):
+    """An ESI failure must not fan out into many smaller requests."""
 
-    def test_returns_affiliations_for_valid_chunk(self):
-        """
-        Test that affiliations are returned for a valid chunk of character IDs.
-
-        :return:
-        :rtype:
-        """
-
+    def test_affiliation_failure_is_propagated_without_retries(self):
         with patch.object(
             ESIHandler,
             "post_characters_affiliation",
-            return_value=[
-                {"character_id": 1, "corporation_id": 100, "alliance_id": 200}
-            ],
-        ) as mock_post:
-            result = _fetch_affiliations_with_retry(chunk=[1])
+            side_effect=RuntimeError("failure"),
+        ) as call:
+            with self.assertRaises(RuntimeError):
+                _fetch_affiliations_with_retry([1, 2, 3])
+            call.assert_called_once_with(ids=[1, 2, 3])
 
-            self.assertEqual(
-                result, [{"character_id": 1, "corporation_id": 100, "alliance_id": 200}]
-            )
-
-            mock_post.assert_called_once_with(ids=[1])
-
-    def test_handles_empty_chunk_gracefully(self):
-        """
-        Test that an empty chunk is handled gracefully and returns an empty list.
-
-        :return:
-        :rtype:
-        """
-
+    def test_name_failure_is_propagated_without_retries(self):
         with patch.object(
-            ESIHandler, "post_characters_affiliation", return_value=[]
-        ) as mock_post:
-            result = _fetch_affiliations_with_retry(chunk=[])
+            ESIHandler, "post_universe_ids", side_effect=RuntimeError("failure")
+        ) as call:
+            with self.assertRaises(RuntimeError):
+                _fetch_ids_with_retry(["A", "B", "C"])
+            call.assert_called_once_with(names=["A", "B", "C"])
 
-            self.assertEqual(result, [])
+    def test_empty_batches_do_not_call_esi(self):
+        with (
+            patch.object(ESIHandler, "post_universe_ids") as names,
+            patch.object(ESIHandler, "post_characters_affiliation") as affiliations,
+        ):
+            self.assertEqual(_fetch_ids_with_retry([]), [])
+            self.assertEqual(_fetch_affiliations_with_retry([]), [])
+            names.assert_not_called()
+            affiliations.assert_not_called()
 
-            mock_post.assert_called_once_with(ids=[])
-
-    def test_retries_on_exception_and_returns_combined_results(self):
-        """
-        Test that the function retries on an exception and returns combined results from multiple attempts.
-
-        :return:
-        :rtype:
-        """
-
-        with patch.object(
-            ESIHandler,
-            "post_characters_affiliation",
-            side_effect=[
-                Exception("ESI error"),
-                [{"character_id": 2}],
-                [{"character_id": 3}],
-            ],
-        ) as mock_post:
-            result = _fetch_affiliations_with_retry(chunk=[1, 2, 3])
-
-            self.assertEqual(result, [{"character_id": 2}, {"character_id": 3}])
-            self.assertEqual(mock_post.call_count, 3)
-
-    def test_ignores_single_character_on_failure(self):
-        """
-        Test that the function ignores a single character ID on failure and returns an empty list.
-
-        :return:
-        :rtype:
-        """
-
-        with patch.object(
-            ESIHandler,
-            "post_characters_affiliation",
-            side_effect=Exception("ESI error"),
-        ) as mock_post:
-            result = _fetch_affiliations_with_retry(chunk=[1])
-
-            self.assertEqual(result, [])
-
-            mock_post.assert_called_once_with(ids=[1])
-
-
-class TestFetchIdsWithRetry(BaseTestCase):
-    """
-    Test the _fetch_ids_with_retry function.
-    """
-
-    def test_fetches_ids_successfully(self):
-        """
-        Test that IDs are fetched successfully for a valid chunk of character names.
-
-        :return:
-        :rtype:
-        """
-
+    def test_successful_name_batch(self):
         with patch.object(
             ESIHandler,
             "post_universe_ids",
             return_value=SimpleNamespace(
-                model_dump=lambda: {"characters": [{"id": 1, "name": "Test"}]}
+                model_dump=lambda: {"characters": [{"id": 1, "name": "A"}]}
             ),
-        ) as mock_post:
-            result = _fetch_ids_with_retry(chunk=["Test"])
+        ):
+            self.assertEqual(_fetch_ids_with_retry(["A"]), [{"id": 1, "name": "A"}])
 
-            self.assertEqual(result, [{"id": 1, "name": "Test"}])
-            mock_post.assert_called_once_with(names=["Test"])
-
-    def test_retries_on_exception_and_combines_results(self):
-        """
-        Test that the function retries on an exception and returns combined results from multiple attempts.
-
-        :return:
-        :rtype:
-        """
-
+    def test_successful_affiliation_batch(self):
         with patch.object(
             ESIHandler,
-            "post_universe_ids",
-            side_effect=[
-                Exception("ESI error"),
-                SimpleNamespace(
-                    model_dump=lambda: {"characters": [{"id": 2, "name": "Test2"}]}
-                ),
-                SimpleNamespace(
-                    model_dump=lambda: {"characters": [{"id": 3, "name": "Test3"}]}
-                ),
-            ],
-        ) as mock_post:
-            result = _fetch_ids_with_retry(chunk=["A", "B", "C"])
-
-            self.assertEqual(result, [])
-            self.assertEqual(mock_post.call_count, 3)
-
-    def test_handles_empty_chunk_gracefully(self):
-        """
-        Test that an empty chunk is handled gracefully and returns an empty list.
-
-        :return:
-        :rtype:
-        """
-
-        result = _fetch_ids_with_retry(chunk=[])
-
-        self.assertEqual(result, [])
-
-    def test_ignores_failed_single_name(self):
-        """
-        Test that the function ignores a single character name on failure and returns an empty list.
-
-        :return:
-        :rtype:
-        """
-
-        with patch.object(
-            ESIHandler,
-            "post_universe_ids",
-            side_effect=Exception("ESI error"),
-        ) as mock_post:
-            result = _fetch_ids_with_retry(chunk=["Test"])
-
-            self.assertEqual(result, [])
-            mock_post.assert_called_once_with(names=["Test"])
-
-    def test_returns_empty_when_post_universe_ids_response_has_no_model_dump(self):
-        """
-        Test that the function returns an empty list when the post_universe_ids response does not have a model_dump method.
-
-        :return:
-        :rtype:
-        """
-
-        with patch.object(
-            ESIHandler,
-            "post_universe_ids",
-            return_value=SimpleNamespace(),
-        ) as mock_post:
-            result = _fetch_ids_with_retry(chunk=["TestName"])
-
-            self.assertEqual(result, [])
-            mock_post.assert_called_once_with(names=["TestName"])
-
-    def test_returns_empty_when_model_dump_returns_no_characters_key(self):
-        """
-        Test that the function returns an empty list when the model_dump method of the post_universe_ids response does not return a 'characters' key.
-
-        :return:
-        :rtype:
-        """
-
-        with patch.object(
-            ESIHandler,
-            "post_universe_ids",
-            return_value=SimpleNamespace(model_dump=lambda: {"not_characters": []}),
-        ) as mock_post:
-            result = _fetch_ids_with_retry(chunk=["TestName"])
-
-            self.assertEqual(result, [])
-            mock_post.assert_called_once_with(names=["TestName"])
+            "post_characters_affiliation",
+            return_value=[{"character_id": 1}],
+        ):
+            self.assertEqual(_fetch_affiliations_with_retry([1]), [{"character_id": 1}])
 
 
 class TestCreateCharacters(BaseTestCase):

@@ -66,6 +66,8 @@ def register_urls():
         excluded_views=[
             "aa_intel_tool.views.ajax.get_scan_data",
             "aa_intel_tool.views.general.index",
-            "aa_intel_tool.views.general.scan",
+            "aa_intel_tool.views.general.intel_scan",
+            "aa_intel_tool.views.sharex.upload",
+            "aa_intel_tool.views.sharex.config",
         ],
     )

@@ -4,7 +4,7 @@ Unit tests for the fleetcomp parser module.
 
 # Standard Library
 from types import SimpleNamespace
-from unittest.mock import MagicMock, patch
+from unittest.mock import ANY, MagicMock, patch
 
 # AA Intel Tool
 from aa_intel_tool.exceptions import ParserError
@@ -124,7 +124,7 @@ class TestGetFleetComposition(BaseTestCase):
             self.assertEqual(result["types"], [])
             self.assertEqual(result["pilots"], [])
 
-    def test_raises_error_when_ship_class_not_found(self):
+    def test_preserves_pilot_when_ship_class_not_found(self):
         """
         Test that get_fleet_composition raises a StopIteration error when a ship class in the pilots dictionary is not found in the ships dictionary.
 
@@ -159,8 +159,9 @@ class TestGetFleetComposition(BaseTestCase):
                 return_value=[missing_pilot],
             ),
         ):
-            with self.assertRaises(StopIteration):
-                get_fleet_composition(pilots=pilots, ships=ships)
+            result = get_fleet_composition(pilots=pilots, ships=ships)
+            self.assertIsNone(result["pilots"][0]["ship_id"])
+            self.assertEqual(result["pilots"][0]["id"], 101)
 
 
 class TestParseLine(BaseTestCase):
@@ -324,7 +325,7 @@ class TestHandleFleetCompositionAndParticipation(BaseTestCase):
                 pilots=pilots, ships=ships
             )
             mock_parse_pilots.assert_called_once_with(
-                scan_data=list(set(pilots)), safe_to_db=False, ignore_limit=True
+                scan_data=list(pilots), safe_to_db=False, resolved_characters=ANY
             )
             self.assertEqual(result, (fleet_composition, participation))
 
@@ -439,7 +440,14 @@ class TestParse(BaseTestCase):
             result = parse(scan_data=[])
 
             mock_safe_scan_to_db.assert_called_once_with(
-                scan_type=Scan.Type.FLEETCOMP, parsed_data={}
+                scan_type=Scan.Type.FLEETCOMP,
+                parsed_data={},
+                resolution={
+                    "total": 0,
+                    "resolved": 0,
+                    "unresolved": [],
+                    "partial": False,
+                },
             )
             self.assertEqual(result, mock_safe_scan_to_db.return_value)
 
@@ -498,6 +506,13 @@ class TestParse(BaseTestCase):
             result = parse(scan_data=scan_data)
 
             mock_safe_scan.assert_called_once_with(
-                scan_type=Scan.Type.FLEETCOMP, parsed_data=expected_parsed
+                scan_type=Scan.Type.FLEETCOMP,
+                parsed_data=expected_parsed,
+                resolution={
+                    "total": 2,
+                    "resolved": 2,
+                    "unresolved": [],
+                    "partial": False,
+                },
             )
             self.assertEqual(result, mock_safe_scan.return_value)

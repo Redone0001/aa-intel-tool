@@ -158,110 +158,20 @@ def _get_alliance_info_from_affiliation(
 
 
 def _fetch_affiliations_with_retry(chunk: list[int]) -> list[dict[str, Any]]:
-    """
-    Fetch affiliations with retry logic for handling ESI errors
-
-    :param chunk: List of character IDs to fetch affiliations for
-    :type chunk: list[int]
-    :return: List of affiliation data or empty list if all attempts fail
-    :rtype: list[dict[str, Any]]
-    """
-
-    try:
-        affiliations = ESIHandler.post_characters_affiliation(ids=chunk)
-
-        logger.debug(
-            f"Affiliation information for character IDs {chunk} received from ESI: {affiliations}"
-        )
-
-        return affiliations
-    except Exception as exc:  # pylint: disable=broad-exception-caught
-        if len(chunk) <= 1:
-            # last entry failed — ignore it
-            logger.warning(
-                f"Ignoring character ID {chunk[0] if chunk else 'unknown'} after exception: {exc}"
-            )
-
-            return []
-
-        mid = len(chunk) // 2
-        left = _fetch_affiliations_with_retry(chunk[:mid])
-        right = _fetch_affiliations_with_retry(chunk[mid:])
-        results = []
-
-        results.extend(left or [])
-        results.extend(right or [])
-
-        logger.debug(
-            f"Affiliation information for character IDs {chunk} received from ESI after retry: {results}"
-        )
-
-        return results
+    """Fetch one affiliation batch. Failures must not fan out into retries."""
+    if not chunk:
+        return []
+    return ESIHandler.post_characters_affiliation(ids=chunk) or []
 
 
 def _fetch_ids_with_retry(chunk: list[str]) -> list[dict[str, Any]]:
-    """
-    Fetch IDs with retry logic for handling ESI errors
-
-    :param chunk: List of names to fetch IDs for
-    :type chunk: list[str]
-    :return: List of ID data or empty list if all attempts fail
-    :rtype: list[dict[str, Any]]
-    """
-
-    try:
-        response = ESIHandler.post_universe_ids(names=chunk)
-
-        logger.debug(f"ID information for names {chunk} received from ESI: {response}")
-
-        try:
-            response_as_dict = response.model_dump()
-        except AttributeError:
-            response_as_dict = {}
-
-        logger.debug(f"ID information after model_dump: {response_as_dict}")
-
-        return (
-            response_as_dict["characters"] if "characters" in response_as_dict else []
-        )
-    except Exception as exc:  # pylint: disable=broad-exception-caught
-        if len(chunk) <= 1:
-            # last entry failed — ignore it
-            logger.warning(
-                f"Ignoring name {chunk[0] if chunk else 'unknown'} after exception: {exc}"
-            )
-
-            return []
-
-        mid = len(chunk) // 2
-
-        # Recursively fetch left half of the chunk, and handle potential AttributeError when calling model_dump()
-        left = _fetch_ids_with_retry(chunk[:mid])
-        try:
-            left_as_dict = left.model_dump()
-        except AttributeError:
-            left_as_dict = {}
-
-        # Recursively fetch right half of the chunk, and handle potential AttributeError when calling model_dump()
-        right = _fetch_ids_with_retry(chunk[mid:])
-        try:
-            right_as_dict = right.model_dump()
-        except AttributeError:
-            right_as_dict = {}
-
-        results = []
-
-        # Extract "characters" from left response if available, and handle cases where model_dump() might not return a dict
-        results.extend(left_as_dict.get("characters", []))
-
-        # Extract "characters" from right response if available, and handle cases where model_dump() might not return a dict
-        results.extend(right_as_dict.get("characters", []))
-
-        logger.debug(
-            f"ID information for names received from ESI after retry: {results}"
-        )
-
-        return results
+    """Resolve one name batch without retrying failing or rate-limited requests."""
+    if not chunk:
+        return []
+    response = ESIHandler.post_universe_ids(names=chunk)
+    if response is None or not hasattr(response, "model_dump"):
+        return []
+    return response.model_dump().get("characters", [])
 
 
 def create_characters(  # pylint: disable=too-many-locals
