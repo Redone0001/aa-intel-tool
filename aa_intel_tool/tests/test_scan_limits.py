@@ -3,7 +3,10 @@
 # Standard Library
 from datetime import timedelta
 from types import SimpleNamespace
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock, PropertyMock, patch
+
+# Third Party
+from httpx2 import HTTPStatusError, Request, Response
 
 # Django
 from django.template.loader import render_to_string
@@ -130,6 +133,23 @@ class TestEsiBudget(TestCase):
 class TestPartialResolution(TestCase):
     """Failed later lookups must preserve earlier complete pilots."""
 
+    @patch("esi.openapi_clients.ESIClientProvider.client", new_callable=PropertyMock)
+    def test_schema_outage_keeps_cached_pilots_and_pauses_client_loading(self, client):
+        pilot = character()
+        request = Request("GET", "https://esi.evetech.net/meta/openapi.json")
+        client.side_effect = HTTPStatusError(
+            "Maintenance",
+            request=request,
+            response=Response(503, request=request, headers={"Retry-After": "120"}),
+        )
+        before = timezone.now()
+        for _ in range(2):
+            self.assertEqual(list(resolve_characters(["Cached", "Unknown"])), [pilot])
+        client.assert_called_once()
+        budget = EsiRequestBudget.objects.get(name="scans")
+        self.assertEqual(budget.requests, 1)
+        self.assertGreaterEqual(budget.blocked_until, before + timedelta(seconds=120))
+
     def test_cached_scan_requires_no_esi_budget(self):
         pilot = character()
         with patch.object(ESIHandler, "post_universe_ids") as lookup:
@@ -211,6 +231,52 @@ class TestPartialResolution(TestCase):
             self.assertEqual(resolve_characters(["Alice", "Bob"]).count(), 2)
             corps.assert_called_once_with(100)
             alliances.assert_called_once_with(200)
+
+    @patch.object(AppSettings, "INTELTOOL_ENABLE_MODULE_CHATSCAN", True)
+    @patch("aa_intel_tool.providers.esi.esi")
+    def test_fleet_and_participation_keep_external_eve_ids(self, provider):
+        """AA 5 has separate database keys. AA 6 uses the EVE IDs as keys."""
+        client = provider.client
+        names = client.Universe.PostUniverseIds.return_value
+        affiliations = client.Character.PostCharactersAffiliation.return_value
+        corp = client.Corporation.GetCorporationsCorporationId.return_value
+        alliance = client.Alliance.GetAlliancesAllianceId.return_value
+        factions = client.Universe.GetUniverseFactions.return_value
+        names.result.return_value.model_dump.return_value = {
+            "characters": [{"id": 90000123, "name": "Alice"}]
+        }
+        affiliations.result.return_value = [
+            SimpleNamespace(
+                character_id=90000123,
+                corporation_id=98000123,
+                alliance_id=99000123,
+                faction_id=500001,
+            )
+        ]
+        corp.result.return_value = SimpleNamespace(name="Corp", ticker="C")
+        alliance.result.return_value = SimpleNamespace(name="Alliance", ticker="A")
+        factions.result.return_value = [
+            SimpleNamespace(faction_id=500001, name="Caldari State")
+        ]
+
+        scan = fleetcomp.parse(["Alice\tJita\tRifter\tFrigate\tMember\t0\tSquad"])
+        client.Character.PostCharactersAffiliation.assert_called_once_with(
+            body=[90000123]
+        )
+        self.assertEqual(EsiRequestBudget.objects.get(name="scans").requests, 5)
+        pilot = EveCharacter.objects.get(character_id=90000123)
+        self.assertEqual(pilot.corporation.alliance_id, pilot.alliance.pk)
+        self.assertEqual(
+            (pilot.faction_id, pilot.faction_name), (500001, "Caldari State")
+        )
+
+        fleet = scan.scan_data.get(section=ScanData.Section.FLEETCOMPOSITION)
+        participation = scan.scan_data.get(section=ScanData.Section.PILOTLIST)
+        self.assertEqual(fleet.processed_data[0]["id"], 90000123)
+        row = participation.processed_data[0]
+        self.assertEqual(row["id"], 90000123)
+        self.assertEqual(row["corporation"]["id"], 98000123)
+        self.assertEqual(row["alliance"]["id"], 99000123)
 
     def test_stops_after_failed_batch_without_splitting_or_processing_later_batches(
         self,

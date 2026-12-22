@@ -12,7 +12,7 @@
 [![Badge: Translation Status]][weblate engage]
 [![Badge: Contributor Covenant]][code of conduct]
 [![Badge: Support Discord]][support discord]
-[![Alliance Auth Compatibility](https://img.shields.io/badge/Alliance_Auth-v5-brightgreen)](https://gitlab.com/allianceauth/allianceauth)
+[![Alliance Auth Compatibility](https://img.shields.io/badge/Alliance_Auth-v5_%2F_v6_alpha-brightgreen)](https://gitlab.com/allianceauth/allianceauth)
 
 [![Badge: Buy me a coffee]][ppfeufer on ko-fi]
 
@@ -82,12 +82,30 @@ See [Settings](#settings) section for details.
 
 ### Step 1: Install the Package<a name="step-1-install-the-package"></a>
 
-Make sure you're in the virtual environment (venv) of your Alliance Auth
-installation Then install the latest release directly from PyPi.
+This fork's `4.5.0-alpha.1` integration build (`4.5.0a1` in the wheel filename)
+supports Alliance Auth 5.5 or later in the 5.x series and the Auth 6 alpha.
+We tested all three configurations below on Python 3.14 and also tested
+Auth 5.6.0 on Python 3.11.
+
+| Alliance Auth | Django | Supported Python | django-sri |
+| :------------ | :----- | :--------------- | :--------- |
+| 5.6.0         | 5.2    | 3.11–3.14        | 0.7 or 0.8 |
+| 5.7.1         | 5.2    | 3.12–3.14        | 0.7 or 0.8 |
+| 6.0.0a2       | 6.1    | 3.12–3.14        | 1.x        |
+
+Use an existing Auth test environment with its own dependencies and
+`django-eveonline-sde>=0.2` installed. Pin `allianceauth==6.0.0a2` explicitly
+when testing the alpha. Replace `COMMIT_SHA` with the full commit hash from
+`codex/aa-v6-integration` to install this build without changing Auth.
 
 ```shell
-pip install aa-intel-tool==4.4.0
+python -m pip install --no-deps "aa-intel-tool @ git+https://github.com/Redone0001/aa-intel-tool.git@COMMIT_SHA"
+python -m pip check
 ```
+
+The integration build keeps the Intel Tool schema at migration
+`0003_scan_resolution_and_esi_budget`. Auth 6 has its own EVE primary key
+migrations. Back up your test database before running those migrations.
 
 ### Step 2: Configure Alliance Auth<a name="step-2-configure-alliance-auth"></a>
 

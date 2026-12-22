@@ -1,28 +1,14 @@
 # BeanCursion ShareX integration
 
 This branch includes bounded ESI lookups, saved partial pilot results, and a
-ShareX text uploader. It requires Python 3.11–3.14 and Alliance Auth 5.5–5.x.
+ShareX text uploader for Alliance Auth 5 and the Auth 6 alpha.
 
 ## Install or update the branch
 
-Activate the virtual environment used by your Auth installation and run:
-
-```sh
-python -m pip install --upgrade \
-  "aa-intel-tool @ git+https://github.com/Redone0001/aa-intel-tool.git@codex/fork"
-python -m pip install --force-reinstall --no-deps \
-  "aa-intel-tool @ git+https://github.com/Redone0001/aa-intel-tool.git@codex/fork"
-```
-
-The first command resolves required dependencies. The second refreshes the app
-code even when its version number matches an installed PyPI release, without
-reinstalling the rest of Auth's dependencies. If you maintain an Auth requirements file, replace the existing
-`aa-intel-tool` entry with the same Git requirement so a later deployment keeps
-using the fork:
-
-```text
-aa-intel-tool @ git+https://github.com/Redone0001/aa-intel-tool.git@codex/fork
-```
+Follow the [integration build installation instructions](../../README.md#step-1-install-the-package)
+in your Auth test environment. If you maintain a requirements file, replace
+the `aa-intel-tool` entry with the same Git requirement pinned to the tested
+commit on `codex/aa-v6-integration`.
 
 In your Auth `local.py`, enable ShareX and set the canonical site URL:
 

@@ -3,13 +3,14 @@ Providers for the AA Intel Tool app.
 """
 
 # Standard Library
+from collections.abc import Callable
 from datetime import timezone as datetime_timezone
 from email.utils import parsedate_to_datetime
 from typing import Any
 
 # Third Party
 from aiopenapi3 import ContentTypeError, RequestError
-from httpx2 import Response
+from httpx2 import HTTPError, Response
 
 # Django
 from django.utils import timezone
@@ -68,7 +69,7 @@ class ESIHandler:
     @classmethod
     def result(  # pylint: disable=too-many-arguments, too-many-positional-arguments
         cls,
-        operation: EsiOperation,
+        operation: EsiOperation | Callable[[], EsiOperation],
         use_etag: bool = True,
         return_response: bool = False,
         force_refresh: bool = False,
@@ -78,8 +79,8 @@ class ESIHandler:
         """
         Retrieve the result of an ESI operation, handling HTTPNotModified exceptions.
 
-        :param operation: The ESI operation to execute.
-        :type operation: EsiOperation
+        :param operation: An ESI operation or a factory that builds it after admission.
+        :type operation: EsiOperation | Callable[[], EsiOperation]
         :param use_etag: Whether to use ETag for caching.
         :type use_etag: bool
         :param return_response: Whether to return the full response object.
@@ -94,16 +95,22 @@ class ESIHandler:
         :rtype: Any | tuple[Any, Response] | None
         """
 
-        logger.debug(f"Handling ESI operation: {operation.operation.operationId}")
-        logger.debug(
-            f"Operation parameters: use_etag={use_etag}, return_response={return_response}, force_refresh={force_refresh}, use_cache={use_cache}, extra={extra}"
-        )
-
         response: Response | None = None
 
         reserve_request()
 
         try:
+            # Accessing esi.client can fetch the OpenAPI schema. Keep that HTTP
+            # request inside the same cooldown and error handling as the lookup.
+            # EsiOperation is itself callable, so distinguish it by its result API.
+            if not hasattr(operation, "result"):
+                operation = operation()
+
+            logger.debug(f"Handling ESI operation: {operation.operation.operationId}")
+            logger.debug(
+                f"Operation parameters: use_etag={use_etag}, return_response={return_response}, force_refresh={force_refresh}, use_cache={use_cache}, extra={extra}"
+            )
+
             # Call operation.result differently depending on whether the caller
             # requested the raw Response object. Some implementations return a
             # single result when return_response is False and a (result, response)
@@ -148,7 +155,7 @@ class ESIHandler:
             )
 
             esi_result = None
-        except (HTTPClientError, HTTPServerError, RequestError) as exc:
+        except (HTTPClientError, HTTPServerError, RequestError, HTTPError) as exc:
             if in_scan():
                 # Respect Retry-After when a raw HTTP response is available.
                 headers = getattr(exc, "headers", {}) or getattr(
@@ -201,7 +208,7 @@ class ESIHandler:
         logger.debug(f"Getting alliance information for alliance ID: {alliance_id}")
 
         return cls.result(
-            operation=esi.client.Alliance.GetAlliancesAllianceId(
+            operation=lambda: esi.client.Alliance.GetAlliancesAllianceId(
                 alliance_id=alliance_id
             ),
             use_etag=use_etag,
@@ -227,7 +234,7 @@ class ESIHandler:
         )
 
         return cls.result(
-            operation=esi.client.Corporation.GetCorporationsCorporationId(
+            operation=lambda: esi.client.Corporation.GetCorporationsCorporationId(
                 corporation_id=corporation_id
             ),
             use_etag=use_etag,
@@ -249,7 +256,8 @@ class ESIHandler:
         logger.debug("Getting factions")
 
         return cls.result(
-            operation=esi.client.Universe.GetUniverseFactions(), use_etag=use_etag
+            operation=lambda: esi.client.Universe.GetUniverseFactions(),
+            use_etag=use_etag,
         )
 
     @classmethod
@@ -268,7 +276,7 @@ class ESIHandler:
         logger.debug(f"Getting affiliations for IDs: {ids}")
 
         return cls.result(
-            operation=esi.client.Character.PostCharactersAffiliation(body=ids)
+            operation=lambda: esi.client.Character.PostCharactersAffiliation(body=ids)
         )
 
     @classmethod
@@ -284,4 +292,6 @@ class ESIHandler:
 
         logger.debug(f"Getting IDs for names: {names}")
 
-        return cls.result(operation=esi.client.Universe.PostUniverseIds(body=names))
+        return cls.result(
+            operation=lambda: esi.client.Universe.PostUniverseIds(body=names)
+        )

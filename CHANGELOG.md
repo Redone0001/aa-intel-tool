@@ -42,7 +42,19 @@ Section Order:
 ### Miscellaneous
 -->
 
-<!-- Your changes go here -->
+### Added
+
+- Support for Alliance Auth 6 and Django 6.1 alongside Auth 5 and Django 5.2
+  in the `4.5.0-alpha.1` integration build.
+
+### Fixed
+
+- Load Intel Parser stylesheets and scripts with integrity hashes on both
+  django-sri 0.x and 1.x.
+- Keep the existing `ScanData` primary key type when Django defaults to
+  `BigAutoField`. No new Intel Tool migration is needed.
+- Preserve partial results and respect the shared cooldown if django-esi
+  encounters an HTTP error while downloading its OpenAPI schema.
 
 ## [4.4.0] - 2026-11-03
 
